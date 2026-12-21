@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from mli_bridge import light_check, sound, timecode
+from mli_bridge import cue_check, light_check, sound, timecode
 from mli_bridge.cli import draft as draft_cli
 from mli_bridge.cli import main as cli_main
 from mli_bridge.draft_adapter import adapt_draft, load_draft
@@ -30,6 +30,16 @@ def stored(name="Test5_MLI", **change):
     values = dict(showfile=name, name="MLI Sequence 101", events=TIMES, sequence="MLI Draft testcard",
                   cues=[c for c, _ in TIMES]) | change
     return TimecodeState(**values)
+
+
+def stored_cues(commands):
+    """What onPC would hold after these commands (rules as seen in onPC 2.3.2)."""
+    sim = Sim([c for c in commands if not c.startswith(("Off Timecode", "Delete "))])
+    return {n: cue_check.StoredCue(f"{sim.fade[n]:.2f}", {
+        (f, a): cue_check.Value([(s["v"] / 2.55, 100 * s["tr"] if "tr" in s else None)
+                                 for _, s in sorted(v["steps"].items())],
+                                v.get("speed", 60) / 60, v.get("phase", 0.0))
+        for f, attrs in cue.items() for a, v in attrs.items()}) for n, cue in sim.cues.items()}
 
 
 class Client:
@@ -52,6 +62,7 @@ def run(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cli_main, "_make_client", lambda: (client, Settings()))
     monkeypatch.setattr(draft_cli, "SEND_GAP_S", 0)
+    monkeypatch.setattr(cue_check, "read_cues", lambda c, *a, **k: stored_cues(c.sent))
 
     def call(*args, states=()):
         answers = list(states)
@@ -163,6 +174,13 @@ def test_state_with_sequence_and_half_cues():
     assert (s.sequence, s.cues, s.events) == ("MLI Draft a", [1.0, 2.5], [(2.5, 1.0)])
 
 
+def test_lua_scripts_survive_properties_without_a_value():
+    """onPC 2.3.2 returns nothing (not nil) for the number of the OffCue; tostring() stops on that."""
+    import re
+    for script in (timecode._READ_LUA, timecode._SOUND_LUA, light_check._SAMPLE_LUA, light_check._RIG_LUA, cue_check._LUA):
+        assert not re.search(r"to(string|number)\((?!\()\w+:Get\(", script)
+
+
 def test_samples_keep_only_the_run_and_read_minutes():
     row = "\t1\t2\t3\n"
     text = "9.0\t-" + row + "".join(f"{t}\t  1" + row for t in ("0.03", "0.06", "59.99", "1:00.02", "1m1.5"))
@@ -173,7 +191,33 @@ def test_samples_keep_only_the_run_and_read_minutes():
 def test_missing_dmx_values_ask_for_the_eye():
     lines = "".join(f"{i * .03:.2f}\t1\t" + "\t".join(["-"] * 36) + "\n" for i in range(1300))
     findings = light_check.compare(SHOW, light_check.parse_samples(lines, load_rig(ROOT / "rig.json").fixtures))
-    assert {f.result for f in findings if f.fixture} == {"eye"}
+    assert not [f for f in findings if f.fixture] and findings[-1].what == light_check.NO_DMX
+    assert "light not measured" in light_check.report(findings, light_check.parse_samples(
+        lines, load_rig(ROOT / "rig.json").fixtures), "x")
+
+
+# ------------------------------------------------------------------ stored values
+
+def test_stored_values_are_compared():
+    good = [c for _, c in translate_draft_show(SHOW.intent, 101, 101, "")]
+    assert cue_check.compare_cues(SHOW, stored_cues(good)) == []
+
+    def differs(old, new):
+        assert any(old in c for c in good)
+        return cue_check.compare_cues(SHOW, stored_cues([c.replace(old, new) for c in good]))
+
+    assert differs("Decimal8 100", "Decimal8 110")
+    assert differs("At Transition 0", "At Transition 100")
+    assert differs("Speed BPM 240", "Speed BPM 480")
+    assert differs("Phase 180", "Phase 0")
+    assert differs('"CueFade" 1', '"CueFade" 0')
+
+
+def test_stored_values_are_read_as_onpc_writes_them():
+    cues = cue_check.parse_cues("cue\t23.0\t0.00\nvalue\t8\tDimmer\t4.0\t180.0\t100.0/100.0\t0.0/0.0\n"
+                                "value\t8\tColorRGB_G\tnil\tnil\t39.2157/nil\ndone\n")
+    assert cues[23.0].values[8, "Dimmer"] == cue_check.Value([(100, 100), (0, 0)], 4.0, 180.0)
+    assert cues[23.0].values[8, "ColorRGB_G"] == cue_check.Value([(39.2157, None)])
 
 
 # ------------------------------------------------------------------ sound
@@ -206,15 +250,25 @@ def test_sound_track_is_checked_and_foreign_sounds_are_kept(monkeypatch, tmp_pat
         monkeypatch.setattr(timecode, "read_sound", lambda *a, **k: queue.pop(0))
         draft_cli._add_sound(client, wav, 101)
 
-    add(SoundState(), SoundState("mli_My_Song_live", True))
-    assert client.sent[0] == 'Import Sound Library "mli_My_Song_live.ogg" At Sound 101 /NoConfirmation'
+    length = sound.CLICK_SHOW_S
+    good = SoundState("mli_My_Song_live.ogg", length, True)
+    add(SoundState(), good)
+    assert client.sent[:2] == ["Store Sound 101 /NoConfirmation",
+                               'Set Sound 101 Property "FileName" "mli_My_Song_live.ogg"']
+    add(SoundState(""), good)                    # an empty sound may be replaced
+    assert client.sent[0] == "Delete Sound 101 /NoConfirmation"
     assert (tmp_path / "sounds/mli_My_Song_live.ogg").exists()
-    for answers in ([SoundState("Intro")], [None], [SoundState(), SoundState()]):
+    for answers in ([SoundState("intro.ogg")], [None], [SoundState(), SoundState()],
+                    [SoundState(), SoundState("other.ogg", length, True)],
+                    [SoundState(), SoundState("", 0, True)],
+                    [SoundState(), SoundState("mli_My_Song_live.ogg", length - 5, True)],
+                    [SoundState(), SoundState("mli_My_Song_live.ogg", length, False)]):
         with pytest.raises(cli_main.typer.Exit):
             add(*answers)
-    with pytest.raises(cli_main.typer.Exit):
-        add(SoundState("Intro"))
-    assert client.sent == []
+    for foreign in ("intro.ogg", ""):            # content without our file name is not ours
+        with pytest.raises(cli_main.typer.Exit):
+            add(SoundState(foreign, 12.0))
+        assert client.sent == []
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")

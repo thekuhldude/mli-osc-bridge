@@ -3,6 +3,11 @@
 About 15 minutes, onPC 2.3.2 on this PC. Run everything in PowerShell from the repo folder.
 If a command ends in red, stop there and send me its text.
 
+State 2026-12-21 (real onPC 2.3.2, show `Test5_MLI`): every stored value of the test card, song 14 and
+song 4 was read back and matches the draft; cue timing measured for the test card and song 14; the sound
+files load. onPC without MA hardware grants no DMX universe, so **light output cannot be measured and must
+be judged by eye** in the 3D view. Not checked yet: how it looks, whether sound is audible, the offset.
+
 ## 1. Prepare (4 min)
 
 In onPC: load `Test5`, then Backup menu > **Save as** > `Test5_MLI`. The bridge refuses to write while
@@ -40,7 +45,7 @@ uv run mli-bridge check-show $draft --bpm 100 --wav $song --show Test5_MLI
 | 7 | 1:04.4 | Truss only: left one strobes, the other three hit once and fade out |
 | 9 | 1:23.7 | Truss, outer two fixtures: white |
 
-Report: these four cues right or wrong, and the last line of the command.
+Report: these four cues right or wrong.
 
 ## 4. Sound (5 min)
 

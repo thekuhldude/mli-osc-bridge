@@ -88,7 +88,7 @@ uv run mli-bridge draft-to-show draft.json --bpm 120
 uv run mli-bridge draft-to-show draft.json --bpm 120 --send --show MyShow
 uv run mli-bridge play-show song.wav --tc 101 --seq 101
 
-# Play it, measure the DMX output and compare it with the draft
+# Play it, measure cue timing and, if onPC outputs DMX (needs MA hardware), the light
 uv run mli-bridge check-show draft.json --bpm 120 --wav song.wav --show MyShow
 ```
 

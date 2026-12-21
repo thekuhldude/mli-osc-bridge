@@ -1,7 +1,9 @@
 """Song as a sound track inside the timecode show, and the audio-against-light test.
 
 The 2.3 manual lists only Ogg Vorbis as a sound format, with 100 MB for all sounds.
-Importing and assigning a sound by command is UNVERIFIED in onPC 2.3.2.
+``Import Sound Library "x.ogg"`` works only once per file in onPC 2.3.2: afterwards onPC lists the
+file under a name of its own and answers "Illegal object", leaving an empty sound.  Setting the
+property FileName loads the file every time, also after it was overwritten.
 """
 from __future__ import annotations
 
@@ -44,9 +46,10 @@ def to_ogg(wav: Path, target: Path) -> float:
 
 
 def sound_commands(file_name: str, sound_id: int, timecode_id: int) -> list[str]:
-    """Import a file from the sounds folder and add it as second track of the timecode show."""
+    """Load a file from the sounds folder and add it as second track of the timecode show."""
     return [
-        f'Import Sound Library "{file_name}" At Sound {sound_id} /NoConfirmation',
+        f"Store Sound {sound_id} /NoConfirmation",
+        f'Set Sound {sound_id} Property "FileName" "{file_name}"',
         f"Store Timecode {timecode_id}.1.2 /NoConfirmation",
         f"Assign Sound {sound_id} At Timecode {timecode_id}.1.2 /NoConfirmation",
     ]

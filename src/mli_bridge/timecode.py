@@ -80,6 +80,8 @@ class TimecodeState:
         return self.exists and self.name.startswith(NAME_PREFIX)
 
 
+# In these scripts h:Get(...) stands in parentheses: for an empty property (the OffCue has no
+# number) onPC returns no value at all, and tostring()/tonumber() stop with an error on that.
 _READ_LUA = """
 local f = io.open("{out}", "w")
 local function put(...) f:write(table.concat({{...}}, "\\t"), "\\n") end
@@ -89,7 +91,7 @@ local function walk(h)
     if c then
       if c:GetClass() == "CmdEvent" then
         local cue = c:Get("CueDestination")
-        put("event", cue and cue:Get("No", Enums.Roles.Display) or "-1", tostring(c:Get("RawTime")))
+        put("event", cue and cue:Get("No", Enums.Roles.Display) or "-1", tostring((c:Get("RawTime"))))
       else walk(c) end
     end
   end
@@ -98,16 +100,16 @@ local ok, err = pcall(function()
   local okShow, show = pcall(function() return Root().ManetSocket.Showfile end)
   put("show", okShow and tostring(show) or "?")
   local tc = DataPool().Timecodes:Ptr({tc})
-  if tc then put("timecode", tostring(tc:Get("Name"))) walk(tc) end
+  if tc then put("timecode", tostring((tc:Get("Name")))) walk(tc) end
   local sq = DataPool().Sequences:Ptr({seq})
   if sq then
-    put("sequence", tostring(sq:Get("Name")))
+    put("sequence", tostring((sq:Get("Name"))))
     for i = 1, sq:Count() do
       local c = sq:Ptr(i)
-      local no = c and tonumber(c:Get("No", Enums.Roles.Display))
+      local no = c and tonumber((c:Get("No", Enums.Roles.Display)))
       if no and no > 0 then put("cue", no) end
       local trig = c and c:Get("TrigType", Enums.Roles.Display)
-      if trig == "Time" or trig == "Follow" then put("selffire", c:Get("No", Enums.Roles.Display)) end
+      if trig == "Time" or trig == "Follow" then put("selffire", no or -1) end
     end
   end
 end)
@@ -139,7 +141,8 @@ def read_state(
 
 @dataclass
 class SoundState:
-    sound: str | None = None      # name in the sound pool; None = number is free
+    sound: str | None = None      # file name; None = number is free
+    seconds: float = 0.0          # length onPC loaded; 0 = nothing in it
     on_track: bool = False        # a track of the timecode show has it as target
 
 
@@ -147,7 +150,7 @@ _SOUND_LUA = """
 local f = io.open("{out}", "w")
 local ok, err = pcall(function()
   local s = ShowData().MediaPools.Sounds:Ptr({sound})
-  if s then f:write("sound\\t", tostring(s:Get("Name")), "\\n") end
+  if s then f:write("sound\\t", tostring((s:Get("FileName"))), "\\t", tostring((s:Get("Duration"))), "\\n") end
   local function walk(h)
     for i = 1, h:Count() do
       local c = h:Ptr(i)
@@ -182,7 +185,8 @@ def read_sound(
                 for line in text.splitlines():
                     kind, _, rest = line.partition("\t")
                     if kind == "sound":
-                        state.sound = rest
+                        state.sound, _, length = rest.partition("\t")
+                        state.seconds = float(length)
                     elif kind == "track":
                         state.on_track = True
                     elif kind == "error":

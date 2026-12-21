@@ -25,12 +25,13 @@ TOLERANCE = 3           # of 255
 SETTLE_S = 0.10         # a cue may need this long until its values are out
 MAX_LATE_S = 0.05
 SPEED_TOLERANCE = 0.10
+NO_DMX = "light not measured"
 
 _SAMPLE_LUA = """
 local ok, line = pcall(function()
   local tc, sq = DataPool().Timecodes:Ptr({tc}), DataPool().Sequences:Ptr({seq})
   local cue = sq:CurrentChild()
-  local out = {{ tostring(tc:Get("Cursor")), cue and tostring(cue:Get("No", Enums.Roles.Display)) or "-" }}
+  local out = {{ tostring((tc:Get("Cursor"))), cue and tostring((cue:Get("No", Enums.Roles.Display))) or "-" }}
   for _, a in ipairs({{ {addresses} }}) do out[#out + 1] = tostring(GetDMXValue(a[2], a[1], false) or "-") end
   return table.concat(out, "\\t")
 end)
@@ -46,8 +47,8 @@ local ok, err = pcall(function()
   for _, id in ipairs({{ {ids} }}) do
     local h = ObjectList("Fixture " .. id)[1]
     if h then
-      put("fixture", id, tostring(h:Get("Patch", Enums.Roles.Display)), tostring(h:Get("PosX")),
-          tostring(h:Get("PosY")), tostring(h:Get("PosZ")))
+      put("fixture", id, tostring((h:Get("Patch", Enums.Roles.Display))), tostring((h:Get("PosX"))),
+          tostring((h:Get("PosY"))), tostring((h:Get("PosZ"))))
     end
   end
 end)
@@ -184,6 +185,9 @@ def _seconds(text: str) -> float:
 
 def compare(show: DraftShow, samples: Samples) -> list[Finding]:
     findings: list[Finding] = []
+    if all(np.isnan(v).all() for v in samples.dmx.values()):
+        note = Finding(0, None, NO_DMX, "", "onPC grants no DMX universe, compare by eye with cues.md", "eye")
+        return [_check_time(plan, samples) for plan in show.cues] + [note]
     for plan in show.cues:
         findings.append(_check_time(plan, samples))
         inside = (samples.t >= plan.start_s + SETTLE_S) & (samples.t <= plan.end_s - 0.05)
@@ -305,9 +309,10 @@ def report(findings: list[Finding], samples: Samples, title: str) -> str:
     count = {r: sum(f.result == r for f in findings) for r in ("ok", "FAIL", "eye")}
     gaps = np.diff(samples.t)
     typical = float(np.median(gaps)) if len(gaps) else float("nan")
+    timing_only = " (timing only, light not measured)" if any(f.what == NO_DMX for f in findings) else ""
     lines = [
         f"# Light check: {title}", "",
-        f"**{'PASS' if not count['FAIL'] else 'FAIL'}**: {count['ok']} ok, {count['FAIL']} failed, "
+        f"**{'PASS' if not count['FAIL'] else 'FAIL'}{timing_only}**: {count['ok']} ok, {count['FAIL']} failed, "
         f"{count['eye']} to check by eye.", "",
         f"{len(samples.t)} samples, typically {typical * 1000:.0f} ms apart, longest gap "
         f"{(gaps.max() if len(gaps) else 0) * 1000:.0f} ms. DMX values are 0-255 as red/green/blue.", "",

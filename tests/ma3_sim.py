@@ -40,7 +40,8 @@ class Sim:
                     assert 0 <= value8 <= 255.001
                     a["steps"].setdefault(self.step, {})["v"] = value8
                 elif layer == "Transition":
-                    a["steps"].setdefault(self.step, {})["tr"] = value / 100
+                    if len(a["steps"]) > 1:       # seen in onPC 2.3.2: ignored with a single step
+                        a["steps"][self.step]["tr"] = value / 100
                 else:
                     a["speed" if layer == "Speed BPM" else "phase"] = value
         elif m := re.fullmatch(r"Store Sequence \d+ Cue ([\d.]+) /NoConfirmation", cmd):

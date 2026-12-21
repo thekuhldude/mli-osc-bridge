@@ -91,13 +91,20 @@ def _clock(t: float) -> str:
     return f"{int(t // 60)}:{t % 60:04.1f}"
 
 
+def _read_state(client, timecode_id: int, sequence_id: int, timeout_s: float = 5.0):
+    from mli_bridge import timecode
+
+    try:
+        return timecode.read_state(client, timecode_id, sequence_id, timeout_s)
+    except RuntimeError as exc:
+        raise _fail(str(exc)) from exc
+
+
 def _require_show(client, wanted: str, timecode_id: int, sequence_id: int):
     """The state of onPC, but only if the right show is open."""
-    from mli_bridge.timecode import read_state
-
     if not wanted:
         raise _fail("Give the name of the open show with --show. Nothing was sent.")
-    state = read_state(client, timecode_id, sequence_id)
+    state = _read_state(client, timecode_id, sequence_id)
     if state is None:
         raise _fail("onPC did not answer. Is it running, with OSC Enable Input and Receive Command on?")
     name = Path(state.showfile).stem
@@ -112,7 +119,7 @@ def _require_show(client, wanted: str, timecode_id: int, sequence_id: int):
 def _write_show(client, state, commands: list[str], intent, timecode_id: int, sequence_id: int) -> None:
     """Replace our own objects, send, and read back what onPC stored."""
     from mli_bridge.intent_to_ma3 import SEQUENCE_PREFIX
-    from mli_bridge.timecode import check_events, read_state
+    from mli_bridge.timecode import check_events
 
     if state.exists and not state.ours:
         raise _fail(f"Timecode {timecode_id} '{state.name}' was not made by this bridge. "
@@ -129,7 +136,7 @@ def _write_show(client, state, commands: list[str], intent, timecode_id: int, se
         client.send_command(cmd)
         time.sleep(SEND_GAP_S)
 
-    stored = read_state(client, timecode_id, sequence_id, timeout_s=30.0)
+    stored = _read_state(client, timecode_id, sequence_id, timeout_s=30.0)
     if stored is None:
         raise _fail("Sent, but onPC did not answer the check.")
     problems = check_events(stored, [(c.cue_number, c.start_s) for c in intent.cues])
@@ -143,6 +150,24 @@ def _write_show(client, state, commands: list[str], intent, timecode_id: int, se
                       f"Seq {sequence_id} / Timecode {timecode_id}.[/green]")
 
 
+def _check_values(client, adapted, sequence_id: int) -> None:
+    """Compare every value onPC stored with the draft."""
+    from mli_bridge.cue_check import compare_cues, read_cues
+
+    try:
+        stored = read_cues(client, sequence_id)
+    except RuntimeError as exc:
+        raise _fail(str(exc)) from exc
+    if stored is None:
+        raise _fail("onPC did not answer the check of the cue contents.")
+    problems = compare_cues(adapted, stored)
+    if problems:
+        more = f"\n  and {len(problems) - 12} more" if len(problems) > 12 else ""
+        raise _fail(f"{len(problems)} stored values differ from the draft:\n  " + "\n  ".join(problems[:12]) + more)
+    count = sum(len(c.values) for c in stored.values())
+    console.print(f"[green]OK: all {count} values stored in onPC match the draft.[/green]")
+
+
 def _add_sound(client, wav: Path, timecode_id: int) -> None:
     """Convert, import and assign the sound; the sound gets the number of the timecode show."""
     from mli_bridge.sound import safe_name, sound_commands, sounds_folder, to_ogg
@@ -151,22 +176,24 @@ def _add_sound(client, wav: Path, timecode_id: int) -> None:
     before = read_sound(client, timecode_id, timecode_id)
     if before is None:
         raise _fail("onPC did not answer the check for the sound pool.")
-    if before.sound and not before.sound.startswith(SOUND_PREFIX):
+    empty = not before.sound and before.seconds == 0
+    if not empty and not (before.sound or "").startswith(SOUND_PREFIX):
         raise _fail(f"Sound {timecode_id} '{before.sound}' was not made by this bridge. Use another --tc.")
     name = f"{SOUND_PREFIX}{safe_name(wav.stem)}.ogg"
-    to_ogg(wav, sounds_folder() / name)
+    seconds = to_ogg(wav, sounds_folder() / name)
     commands = sound_commands(name, timecode_id, timecode_id)
-    if before.sound:
+    if before.sound is not None:
         commands.insert(0, f"Delete Sound {timecode_id} /NoConfirmation")
     for cmd in commands:
         client.send_command(cmd)
         time.sleep(0.5)                  # the import reads a file of several MB
     after = read_sound(client, timecode_id, timecode_id)
-    if after and after.sound and after.on_track:
-        console.print(f"[green]OK: Sound {timecode_id} '{after.sound}' is on the timecode show.[/green]")
+    loaded = bool(after and after.sound == name and abs(after.seconds - seconds) < 0.1)
+    if loaded and after.on_track:
+        console.print(f"[green]OK: Sound {timecode_id} '{name}' ({after.seconds:.1f} s) is on the timecode show.[/green]")
         return
     raise _fail(
-        f"The sound track was not created (sound in pool: {bool(after and after.sound)}, on track: "
+        f"The sound track was not created (file loaded: {loaded}, on track: "
         f"{bool(after and after.on_track)}).\nThe file is ready: {sounds_folder() / name}\n"
         f"By hand: edit Sound {timecode_id} in the Sounds pool, tap Import, choose it; then set it as "
         f"target of a second track in Timecode {timecode_id}.")
@@ -265,6 +292,7 @@ def cmd_draft_to_show(
     client, _ = _client()
     state = _require_show(client, show, timecode_id, sequence_id)
     _write_show(client, state, [c for _, c in timed], adapted.intent, timecode_id, sequence_id)
+    _check_values(client, adapted, sequence_id)
     if sound:
         _add_sound(client, wav, timecode_id)
 
@@ -280,7 +308,7 @@ def cmd_check_show(
 
     Use the same --bpm as for draft-to-show.
     """
-    from mli_bridge.light_check import compare, read_rig, record, report
+    from mli_bridge.light_check import NO_DMX, compare, read_rig, record, report
 
     adapted, rig_data = _load(draft, rig, fixtures, bpm, wav)
     client, settings = _client()
@@ -299,6 +327,7 @@ def cmd_check_show(
     except (RuntimeError, ValueError) as exc:
         raise _fail(str(exc)) from exc
     findings = compare(adapted, samples)
+    no_dmx = any(f.what == NO_DMX for f in findings)
     folder = OUT / draft.stem
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "light_check.md").write_text(report(findings, samples, draft.stem), encoding="utf-8")
@@ -314,7 +343,11 @@ def cmd_check_show(
                       f"Report: {folder / 'light_check.md'}")
     if failed:
         raise typer.Exit(1)
-    console.print("[green]PASS[/green]")
+    if no_dmx:
+        console.print("[green]Timing: PASS.[/green] [yellow]Light was not measured: onPC grants no DMX universe "
+                      "(normal without MA hardware). Compare it by eye with cues.md.[/yellow]")
+    else:
+        console.print("[green]PASS[/green]")
 
 
 def cmd_sound_test(show: str = SHOW, rig: Path = RIG, fixtures: Path = FIXTURES) -> None:

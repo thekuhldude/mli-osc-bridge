@@ -548,6 +548,9 @@ def _draft_state_commands(gs: GroupState, bpm: float) -> list[str]:
         if number > 1:
             cmds.append(f"Step {number}")
         cmds += values
+    # Only now: onPC ignores a transition for step 1 while there is no second step.
+    for number in range(1, len(steps) + 1):
+        cmds.append(f"Step {number}")
         cmds += [f'Attribute "{a}" At Transition {transition}' for a in attributes]
     # One beat of a phaser is one step (manual, "Phasers"), so a cycle takes len(steps) beats.
     speed = bpm * (gs.effect.cycles_per_beat or 1.0) * len(steps)
