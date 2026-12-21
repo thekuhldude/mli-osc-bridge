@@ -1,0 +1,11 @@
+{
+  "cells": {
+    "truss": {"left": [5], "center": [6, 7],   "right": [8]},
+    "mid":   {"left": [9], "center": [10, 11], "right": [12]},
+    "floor": {"left": [1], "center": [2, 3],   "right": [4]}
+  },
+  "colors": {"lightblue": [120, 180, 255], "violet": [150, 80, 255]},
+  "flash": {"hold_s": 0.1, "fade_s": 1.0, "floor_pct": 0},
+  "cycles_per_beat": {"pulse": 1, "chase": 0.25, "strobe": 4, "color_change": 1, "ab_switch": 1},
+  "chase_reverse": false
+}

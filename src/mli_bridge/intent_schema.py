@@ -25,7 +25,7 @@ import re
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Colour palette
@@ -60,11 +60,16 @@ class EffectType(str, Enum):
     PULSE  = "pulse"    # smooth sine dimmer undulation
     STROBE = "strobe"   # hard on/off flash
     CHASE  = "chase"    # running light across fixtures (phase offset)
+    # Only draft-to-show can write these two; intent-to-show refuses them.
+    COLOR_CHANGE = "color_change"  # step through Effect.colors
+    AB_SWITCH    = "ab_switch"     # two halves alternate (see GroupState.phase_deg)
 
 
 class Effect(BaseModel):
     type:  EffectType = EffectType.NONE
     speed: str = "1/4"   # relative note value: 1/1, 1/2, 1/4, 1/8
+    cycles_per_beat: float | None = Field(default=None, gt=0)   # draft-to-show uses this
+    colors: list[str] = Field(default_factory=list)             # color_change: 2 or more
 
     @field_validator("speed")
     @classmethod
@@ -95,11 +100,25 @@ class GroupState(BaseModel):
         Color name from :data:`COLOR_MAP` or a ``"#RRGGBB"`` hex string.
     effect:
         Optional rhythmic effect to apply.
+    fixtures:
+        Fixture IDs, used instead of *group* by ``draft-to-show``.
+    phase_deg:
+        Start phase of each entry in *fixtures* (chase, ab_switch).
     """
-    group:     str
+    group:     str = ""
     intensity: int   = Field(..., ge=0, le=100)
     color:     str
     effect:    Effect = Field(default_factory=Effect)
+    fixtures:  list[int] = Field(default_factory=list)
+    phase_deg: list[float] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_place(self) -> "GroupState":
+        if bool(self.group) == bool(self.fixtures):
+            raise ValueError("give either a group or a list of fixtures")
+        if self.phase_deg and len(self.phase_deg) != len(self.fixtures):
+            raise ValueError("phase_deg needs one value per fixture")
+        return self
 
     @field_validator("color")
     @classmethod
@@ -122,7 +141,7 @@ class CueIntent(BaseModel):
     Parameters
     ----------
     cue_number:
-        Integer cue number (MA3 stores it as a float, e.g. ``1.000``).
+        Cue number.  ``draft-to-show`` also uses ``2.5`` for the fade-out of a flash.
     start_s:
         Seconds from the start of the show when this cue fires.
     duration_s:
@@ -134,7 +153,7 @@ class CueIntent(BaseModel):
         One :class:`GroupState` per group that should change.
         Groups not mentioned keep their previous values.
     """
-    cue_number: int   = Field(..., ge=1)
+    cue_number: int | float = Field(..., ge=1)
     start_s:    float = Field(..., ge=0.0)
     duration_s: float = Field(..., gt=0.0)
     fade_s:     float = Field(default=0.5, ge=0.0)

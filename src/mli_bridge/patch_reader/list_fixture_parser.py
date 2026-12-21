@@ -361,3 +361,18 @@ def generate_patch_yaml(
         output_path, len(fixtures), len(groups_data),
     )
     return data
+
+
+def parse_patch_column(text: str) -> dict[int, str]:
+    """Fixture ID -> DMX patch ("1.004") from the same table; empty without a header line."""
+    patches: dict[int, str] = {}
+    fid_at = patch_at = None
+    for line in text.splitlines():
+        if "POSX" in line and " PATCH " in line:
+            # Values are left-aligned under their heading.
+            fid_at, patch_at = line.index(" FID ") + 1, line.index(" PATCH ") + 1
+        elif patch_at is not None:
+            fid, patch = line[fid_at:].split(), line[patch_at:].split()
+            if fid and patch and fid[0].isdigit() and re.fullmatch(r"\d+\.\d+", patch[0]):
+                patches[int(fid[0])] = patch[0]
+    return patches

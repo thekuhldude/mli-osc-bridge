@@ -1,4 +1,4 @@
-"""MLI-OSC-Bridge CLI — ten commands.
+"""MLI-OSC-Bridge CLI.
 
     mli-bridge test-connection   Verify grandMA3 is reachable via OSC
     mli-bridge setup-show        Init MA3 groups / presets / sequence
@@ -6,11 +6,13 @@
     mli-bridge play              Analyse + play + send OSC in real time
     mli-bridge preview           Print the first N events without sending OSC
     mli-bridge list-devices      List available audio output devices
-    mli-bridge play-show         Fire Go+ Sequence + audio simultaneously
+    mli-bridge play-show         Play a timecode show (--tc) or a sequence with audio
     mli-bridge grid-to-ma3       Convert grid .npz to MA3 cue show (offline)
     mli-bridge read-patch        Auto-read MA3 fixture patch via TCP terminal
     mli-bridge read-patch-file   Parse a saved "List Fixture" text file
     mli-bridge intent-to-show    Translate show-intent JSON to MA3 commands
+
+Commands for drafts (draft-to-show, check-show, ...) are in cli/draft.py.
 """
 from __future__ import annotations
 
@@ -243,11 +245,21 @@ def cmd_list_devices() -> None:
 def cmd_play_show(
     wav: Path = typer.Argument(..., help="Path to WAV file", exists=True),
     sequence_id: int = typer.Option(1, "--seq", "-s", help="MA3 sequence number"),
+    timecode_id: int = typer.Option(
+        0, "--tc", "-t",
+        help="Play this timecode show (written by intent-to-show); 0 = Go+ Sequence",
+    ),
+    ma3_sound: bool = typer.Option(
+        False, "--ma3-sound",
+        help="With --tc: MA3 plays the sound track of the timecode show, the PC stays silent",
+    ),
 ) -> None:
-    """Fire Go+ Sequence and audio playback simultaneously.
+    """Play a programmed show together with its audio.
 
-    Assumes the MA3 sequence has already been programmed with Time-Trigger
-    cues (e.g. via ``grid-to-ma3``).
+    With ``--tc N`` timecode show N and the audio start together at 0 s.
+
+    Without it, Go+ Sequence and the audio are fired together.  That assumes
+    Time-Trigger cues (``grid-to-ma3`` or ``intent-to-show --time-triggers``).
 
     \\b
     1. Sends ``Go+ Sequence N`` to trigger the first cue.
@@ -257,12 +269,15 @@ def cmd_play_show(
 
     \\b
     Example:
-        mli-bridge play-show song.wav
+        mli-bridge play-show song.wav --tc 1
         mli-bridge play-show song.wav --seq 2
     """
     from mli_bridge.mapper.show_writer import ShowWriter
 
     client, settings = _make_client()
+    if timecode_id > 0:
+        _play_timecode_show(client, settings, timecode_id, sequence_id, wav, ma3_sound)
+        return
     writer = ShowWriter(client, settings)
 
     console.print(
@@ -274,6 +289,34 @@ def cmd_play_show(
 
     try:
         writer.start_playback(sequence_id=sequence_id, audio_path=wav)
+        console.print("[green]✓ Playback complete.[/green]")
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Interrupted.[/yellow]")
+
+
+def _play_timecode_show(client, settings, timecode_id: int, sequence_id: int, wav: Path,
+                        ma3_sound: bool = False) -> None:
+    from mli_bridge.timecode import play_in_ma3, play_with_audio, read_state
+
+    state = read_state(client, timecode_id, sequence_id)
+    if state is None:
+        console.print("[yellow]onPC gave no answer, so the timecode show is not checked.[/yellow]")
+    elif not state.events:
+        console.print(
+            f"[red]Timecode {timecode_id} has no events in show '{state.showfile}'.[/red]  "
+            "Write it first with intent-to-show --send."
+        )
+        raise typer.Exit(1)
+    console.print(
+        f"[bold]Show playback[/bold]  audio=[cyan]{wav.name}[/cyan]  "
+        f"Timecode=[green]{timecode_id}[/green]"
+    )
+    try:
+        if ma3_sound:
+            import soundfile as sf
+            play_in_ma3(client, timecode_id, sequence_id, sf.info(str(wav)).duration + 0.5)
+        else:
+            play_with_audio(client, timecode_id, sequence_id, wav, device=settings.audio_device)
         console.print("[green]✓ Playback complete.[/green]")
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted.[/yellow]")
@@ -632,9 +675,31 @@ def cmd_intent_to_show(
         False, "--send", help="Send commands to grandMA3 via OSC after printing",
     ),
     sequence_id: int = typer.Option(1, "--seq", "-s", help="MA3 sequence number"),
-    pre_roll: float = typer.Option(2.0, "--pre-roll", help="Pre-roll seconds for cue 1"),
+    timecode_id: int = typer.Option(1, "--tc", "-t", min=1, help="MA3 timecode number"),
+    time_triggers: bool = typer.Option(
+        False, "--time-triggers",
+        help="Old behaviour: cues advance by TrigTime, no timecode show",
+    ),
+    overwrite_timecode: bool = typer.Option(
+        False, "--overwrite-timecode",
+        help="Also replace a timecode show that this bridge did not create",
+    ),
+    no_check: bool = typer.Option(
+        False, "--no-check",
+        help="Send without asking onPC what exists (needed if onPC runs on another PC)",
+    ),
+    pre_roll: float = typer.Option(
+        2.0, "--pre-roll", help="Pre-roll seconds for cue 1 (only with --time-triggers)"),
+    decimal_colors: bool = typer.Option(
+        False, "--decimal-colors",
+        help="Send colours as 'At Absolute Decimal8 <0-255>' (default once confirmed in onPC)",
+    ),
 ) -> None:
     """Translate a show-intent JSON into grandMA3 commands (dry-run or send).
+
+    Writes the cues plus a timecode show whose events fire each cue at its start_s.
+    Cue numbers in the sequence are overwritten.  An existing timecode show is only
+    replaced if this bridge created it.
 
     \\b
     The intent file describes what each fixture group should do at each cue.
@@ -648,6 +713,7 @@ def cmd_intent_to_show(
     \\b
     Example (send to MA3):
         mli-bridge intent-to-show example_intent.json fixtures.txt --send
+        mli-bridge play-show song.wav --tc 1
     """
     import json as _json
     import time as _time
@@ -692,7 +758,9 @@ def cmd_intent_to_show(
 
     # ── translate ──────────────────────────────────────────────────────────
     try:
-        commands = translate_show(show, grid, sequence_id=sequence_id, pre_roll_s=pre_roll)
+        commands = translate_show(show, grid, sequence_id=sequence_id, pre_roll_s=pre_roll,
+                                  timecode_id=None if time_triggers else timecode_id,
+                                  decimal_colors=decimal_colors)
     except Exception as exc:
         console.print(f"[red]Translation failed: {exc}[/red]")
         raise typer.Exit(1)
@@ -713,6 +781,8 @@ def cmd_intent_to_show(
 
     # ── send ───────────────────────────────────────────────────────────────
     client, settings = _make_client()
+    if not time_triggers and not no_check:
+        commands = _prepare_timecode(client, timecode_id, sequence_id, overwrite_timecode) + commands
     console.print(
         f"[bold]Sending {len(commands)} commands → "
         f"{settings.ma3_host}:{settings.ma3_port}[/bold]"
@@ -720,7 +790,69 @@ def cmd_intent_to_show(
     for cmd in commands:
         client.send_command(cmd)
         _time.sleep(0.025)   # 25 ms gap (same as show_writer.py)
-    console.print(f"[green]✓ Done — {len(show.cues)} cue(s) written to Seq {sequence_id}.[/green]")
+    if time_triggers:
+        console.print(f"[green]✓ Done — {len(show.cues)} cue(s) written to Seq {sequence_id}.[/green]")
+        return
+    if no_check:
+        console.print("[yellow]Sent, not checked (--no-check).[/yellow]")
+    else:
+        _verify_timecode(client, timecode_id, sequence_id,
+                         [(c.cue_number, c.start_s) for c in show.cues])
+    console.print(f"[dim]Play it: mli-bridge play-show song.wav --tc {timecode_id}"
+                  f" --seq {sequence_id}[/dim]")
+
+
+def _prepare_timecode(client, timecode_id: int, sequence_id: int, overwrite: bool) -> list[str]:
+    """Check the timecode number before anything is sent; returns the delete command if needed."""
+    from mli_bridge.timecode import read_state
+
+    state = read_state(client, timecode_id, sequence_id)
+    if state is None:
+        console.print(
+            "[red]onPC did not answer; nothing was sent.[/red]\n"
+            "[dim]Check that onPC runs with OSC Enable Input and Receive Command on.  "
+            "If it runs on another PC, use --no-check.[/dim]"
+        )
+        raise typer.Exit(1)
+    console.print(f"[dim]Open show: {state.showfile}[/dim]")
+    if not state.exists:
+        return []
+    if not state.ours and not overwrite:
+        console.print(
+            f"[red]Timecode {timecode_id} '{state.name}' was not created by this bridge; "
+            "nothing was sent.[/red]\n"
+            "[dim]Use a free number (--tc N) or --overwrite-timecode to replace it.[/dim]"
+        )
+        raise typer.Exit(1)
+    return [f"Delete Timecode {timecode_id} /NoConfirmation"]
+
+
+def _verify_timecode(client, timecode_id: int, sequence_id: int, cue_times) -> None:
+    """Read back what onPC stored and fail loudly if an event is missing."""
+    from mli_bridge.timecode import check_events, read_state
+
+    state = read_state(client, timecode_id, sequence_id)
+    problems = ["onPC did not answer the check"] if state is None else check_events(state, cue_times)
+    if problems:
+        console.print(f"[red]✗ Timecode {timecode_id} is not correct:[/red]")
+        for problem in problems:
+            console.print(f"  {problem}")
+        raise typer.Exit(1)
+    console.print(
+        f"[green]✓ Checked in onPC: {len(cue_times)} event(s) in Timecode {timecode_id} "
+        f"fire Seq {sequence_id}.[/green]"
+    )
+    if state.time_triggered:
+        cues = ", ".join(f"{c:g}" for c in state.time_triggered)
+        console.print(
+            f"[yellow]Cue(s) {cues} in Seq {sequence_id} are left from an earlier show and "
+            "still fire by themselves. Delete them in onPC.[/yellow]"
+        )
+
+
+from mli_bridge.cli import draft as _draft  # noqa: E402  (uses the helpers above)
+
+_draft.register(app)
 
 
 if __name__ == "__main__":

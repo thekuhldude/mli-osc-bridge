@@ -1,0 +1,592 @@
+{
+ "note": "Test card in the draft format: 12 colours, rows, columns, levels, effects.",
+ "bpm": 120,
+ "cues": [
+  {
+   "cue_number": 1,
+   "start_s": 1.0,
+   "end_s": 2.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "red"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 2,
+   "start_s": 2.0,
+   "end_s": 3.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "green"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 3,
+   "start_s": 3.0,
+   "end_s": 4.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "blue"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 4,
+   "start_s": 4.0,
+   "end_s": 5.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 5,
+   "start_s": 5.0,
+   "end_s": 6.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "orange"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 6,
+   "start_s": 6.0,
+   "end_s": 7.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "yellow"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 7,
+   "start_s": 7.0,
+   "end_s": 8.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "cyan"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 8,
+   "start_s": 8.0,
+   "end_s": 9.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "lightblue"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 9,
+   "start_s": 9.0,
+   "end_s": 10.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "violet"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 10,
+   "start_s": 10.0,
+   "end_s": 11.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "magenta"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 11,
+   "start_s": 11.0,
+   "end_s": 12.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "pink"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 12,
+   "start_s": 12.0,
+   "end_s": 13.0,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "off"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 13,
+   "start_s": 13.0,
+   "end_s": 13.8,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [
+       "truss"
+      ],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 14,
+   "start_s": 13.8,
+   "end_s": 14.6,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [
+       "mid"
+      ],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 15,
+   "start_s": 14.6,
+   "end_s": 15.4,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [
+       "floor"
+      ],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 16,
+   "start_s": 15.4,
+   "end_s": 16.2,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [],
+      "horizontal": [
+       "left"
+      ],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 17,
+   "start_s": 16.2,
+   "end_s": 17.0,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [],
+      "horizontal": [
+       "center"
+      ],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 18,
+   "start_s": 17.0,
+   "end_s": 17.8,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [],
+      "horizontal": [
+       "right"
+      ],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 19,
+   "start_s": 17.8,
+   "end_s": 18.6,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 25,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 20,
+   "start_s": 18.6,
+   "end_s": 19.4,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 50,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 21,
+   "start_s": 19.4,
+   "end_s": 20.2,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "none",
+     "intensity": 75,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 22,
+   "start_s": 20.2,
+   "end_s": 26.2,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "chase",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 23,
+   "start_s": 26.2,
+   "end_s": 29.2,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [],
+      "horizontal": [
+       "left",
+       "right"
+      ],
+      "depth": []
+     },
+     "colors": [
+      "red"
+     ],
+     "effect": "ab_switch",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 24,
+   "start_s": 29.2,
+   "end_s": 32.2,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "red",
+      "blue"
+     ],
+     "effect": "color_change",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 25,
+   "start_s": 32.2,
+   "end_s": 35.2,
+   "states": [
+    {
+     "group": {
+      "all": false,
+      "vertical": [
+       "truss"
+      ],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "green"
+     ],
+     "effect": "pulse",
+     "intensity": 100,
+     "active": true
+    },
+    {
+     "group": {
+      "all": false,
+      "vertical": [
+       "floor"
+      ],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "blue"
+     ],
+     "effect": "none",
+     "intensity": 50,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 26,
+   "start_s": 35.2,
+   "end_s": 36.7,
+   "states": [
+    {
+     "group": {
+      "all": true,
+      "vertical": [],
+      "horizontal": [],
+      "depth": []
+     },
+     "colors": [
+      "white"
+     ],
+     "effect": "flash",
+     "intensity": 100,
+     "active": true
+    }
+   ]
+  },
+  {
+   "cue_number": 27,
+   "start_s": 36.7,
+   "end_s": 37.7,
+   "states": []
+  }
+ ]
+}

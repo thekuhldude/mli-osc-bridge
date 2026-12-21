@@ -58,6 +58,47 @@ uv run mli-bridge play song.wav
 uv run mli-bridge play song.wav --patch patch_example.yaml
 ```
 
+## Timecode show from an intent file
+
+```powershell
+# Write the cues and a timecode show that fires each cue at its start_s
+uv run mli-bridge intent-to-show example_intent.json fixtures.txt --send --seq 1 --tc 1
+
+# Play timecode and audio together from 0 s
+uv run mli-bridge play-show song.wav --tc 1 --seq 1
+```
+
+- After sending, the events are read back from onPC and compared. This needs onPC on the same
+  PC; otherwise add `--no-check`.
+- Cue numbers in the sequence are overwritten. An existing timecode show is replaced only if the
+  bridge created it (name starts with `MLI Sequence`), or with `--overwrite-timecode`.
+- `--time-triggers` gives the old behaviour without timecode. Play that with `play-show song.wav`.
+- Tested on onPC 2.3.2.0. The Lua calls that create events are not in the official manual:
+  run the command once after an onPC update, the check reports missing events.
+
+## Show from a draft
+
+`draft-to-show` reads a `draft.json` from MLI-cueplacement's `make_draft.py`.
+
+```powershell
+# Only write commands.jsonl and cues.md (outputs/ma3_show/<draft>/); nothing is sent
+uv run mli-bridge draft-to-show draft.json --bpm 120
+
+# Write sequence 101 and timecode 101 into the open show, then play it
+uv run mli-bridge draft-to-show draft.json --bpm 120 --send --show MyShow
+uv run mli-bridge play-show song.wav --tc 101 --seq 101
+
+# Play it, measure the DMX output and compare it with the draft
+uv run mli-bridge check-show draft.json --bpm 120 --wav song.wav --show MyShow
+```
+
+- `rig.json` holds everything about the rig: fixtures per cell (from left to right), extra colours, flash
+  timing (`hold_s`, `fade_s`, `floor_pct`) and effect speeds in cycles per beat.
+- `--show` must match the open show. A show named `Test5` is never written. Sequences and timecode
+  shows that the bridge did not create are not replaced.
+- `commands.jsonl` has one `{"t", "cmd"}` per line: `t` is the song time of the cue, `null` is setup.
+- Not yet tested in onPC: see `outputs/ma3_probe/acceptance_test.md`.
+
 ## Architecture
 
 ```

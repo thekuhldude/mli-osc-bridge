@@ -48,6 +48,8 @@ that step data does not bleed into the next cue's programming.
 """
 from __future__ import annotations
 
+import re
+
 from loguru import logger
 
 from mli_bridge.grid_groups import resolve_group
@@ -58,6 +60,7 @@ from mli_bridge.intent_schema import (
     GroupState,
     ShowIntent,
 )
+from mli_bridge.timecode import timecode_commands
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -320,6 +323,7 @@ def translate_cue(
     grid: dict,
     sequence_id: int = DEFAULT_SEQUENCE_ID,
     bpm: float | None = None,
+    trig_type: str = "Time",
 ) -> list[str]:
     """Translate one CueIntent into MA3 programmer + store + property commands.
 
@@ -329,7 +333,7 @@ def translate_cue(
     2. For each GroupState: fill programmer steps + colour + MAtricks phase.
     3. For each phaser state: apply MAtricks speed (before Store).
     4. ``Store Sequence … Cue … /NoConfirmation``
-    5. ``Set Cue … Property "TrigType" "Time"``
+    5. ``Set Cue … Property "TrigType"`` — "Time", or "Go" when timecode fires the cue
     6. ``Clear``  — leave programmer clean for the next cue.
     7. MAtricks reset — zero out phase/speed so they don't bleed into
        the next cue's programmer context.
@@ -355,7 +359,7 @@ def translate_cue(
     # TrigType (TrigTime value added by translate_show)
     cmds.append(
         f'Set Cue {cue.cue_number:.1f} Sequence {sequence_id}'
-        f' Property "TrigType" "Time"'
+        f' Property "TrigType" "{trig_type}"'
     )
 
     # Clear programmer — must be last.
@@ -376,8 +380,17 @@ def translate_show(
     grid: dict,
     sequence_id: int = DEFAULT_SEQUENCE_ID,
     pre_roll_s: float = PRE_ROLL_S,
+    timecode_id: int | None = None,
+    decimal_colors: bool = False,
 ) -> list[str]:
     """Translate a complete ShowIntent into an ordered MA3 command list.
+
+    *decimal_colors* sends colours as ``At Absolute Decimal8 <0-255>``, the form the manual
+    gives for this range.  Off by default until the light check has confirmed it in onPC.
+
+    With *timecode_id* the cues wait for "Go" and a timecode show fires each one at its
+    ``start_s``; pre-roll and TrigTime are not used.  Without it the cues advance by
+    themselves (TrigType "Time"), as described below.
 
     Returns commands to:
     * Suppress the Store confirmation dialog.
@@ -395,20 +408,25 @@ def translate_show(
     # Note: "Set Preference StoreMode/StoreAskForMode" returned
     # "Illegal object" errors on MA3.  /NoConfirmation on each Store
     # is sufficient — those Preference lines are omitted.
+    _refuse_draft_only_fields(show)
     all_cmds: list[str] = ["Clear"]
 
     prev_time_s = 0.0
     summary_rows: list[tuple[int, str, int]] = []   # (cue_num, effect, n_steps)
 
     for idx, cue in enumerate(show.cues):
-        cue_cmds = translate_cue(cue, grid, sequence_id, bpm=show.bpm)
+        cue_cmds = translate_cue(
+            cue, grid, sequence_id, bpm=show.bpm,
+            trig_type="Time" if timecode_id is None else "Go",
+        )
         all_cmds.extend(cue_cmds)
 
         trig_time = pre_roll_s if idx == 0 else (cue.start_s - prev_time_s)
-        all_cmds.append(
-            f'Set Cue {cue.cue_number:.1f} Sequence {sequence_id}'
-            f' Property "TrigTime" {trig_time:.2f}'
-        )
+        if timecode_id is None:
+            all_cmds.append(
+                f'Set Cue {cue.cue_number:.1f} Sequence {sequence_id}'
+                f' Property "TrigTime" {trig_time:.2f}'
+            )
         prev_time_s = cue.start_s
 
         # Gather summary info
@@ -418,11 +436,21 @@ def translate_show(
         summary_rows.append((cue.cue_number, "+".join(sorted(set(effects))), n_steps))
 
         logger.debug(
-            "Cue {} translated: effects={}, steps={}, TrigTime={:.2f}s",
-            cue.cue_number, effects, n_steps, trig_time,
+            "Cue {} translated: effects={}, steps={}, start={:.3f}s",
+            cue.cue_number, effects, n_steps, cue.start_s,
         )
 
-    all_cmds += ["ClearAll", f"Goto Cue 1 Sequence {sequence_id}"]
+    if timecode_id is None:
+        all_cmds += ["ClearAll", f"Goto Cue 1 Sequence {sequence_id}"]
+    else:
+        all_cmds.append("ClearAll")
+        all_cmds += timecode_commands(
+            timecode_id, sequence_id, [(c.cue_number, c.start_s) for c in show.cues]
+        )
+        # Dark until the first event, instead of parked on cue 1.
+        all_cmds.append(f"Off Sequence {sequence_id}")
+    if decimal_colors:
+        all_cmds = [_COLOR_AT.sub(r"\1 At Absolute Decimal8 \2", c) for c in all_cmds]
 
     # ── Summary ───────────────────────────────────────────────────────────────
     logger.info("─── translate_show summary ───────────────────────────────")
@@ -435,3 +463,109 @@ def translate_show(
     logger.info("──────────────────────────────────────────────────────────")
 
     return all_cmds
+
+
+_COLOR_AT = re.compile(r'^(Attribute "ColorRGB_[RGB]") At (\d+)$')
+
+
+def _refuse_draft_only_fields(show: ShowIntent) -> None:
+    for cue in show.cues:
+        if cue.cue_number != int(cue.cue_number) or any(
+            gs.fixtures or gs.effect.type in (EffectType.COLOR_CHANGE, EffectType.AB_SWITCH)
+            for gs in cue.states
+        ):
+            raise ValueError(f"cue {cue.cue_number:g} uses fields that only draft-to-show can write")
+
+
+# ---------------------------------------------------------------------------
+# Draft shows (draft-to-show)
+# ---------------------------------------------------------------------------
+
+SEQUENCE_PREFIX = "MLI Draft"   # marks sequences this bridge may replace
+
+TimedCommand = tuple[float | None, str]   # (song time of the cue, command); None = setup
+
+
+def translate_draft_show(
+    show: ShowIntent, sequence_id: int, timecode_id: int, name: str = "",
+) -> list[TimedCommand]:
+    """Commands for a ShowIntent made by :mod:`mli_bridge.draft_adapter`.
+
+    Differs from :func:`translate_show`: fixtures are addressed directly, units are always
+    written out (``Decimal8``, ``BPM``), every phaser sets its own phase and transition so
+    nothing tracks in from an earlier cue, and ``fade_s`` is sent as CueFade.
+    The sequence and the timecode number must be free.
+    """
+    seq = sequence_id
+    label = re.sub(r'[^\w .-]', "", name)[:40].strip()
+    timed: list[TimedCommand] = [(None, "ClearAll")]
+    for index, cue in enumerate(show.cues):
+        t, number = cue.start_s, f"{cue.cue_number:g}"
+        cmds: list[str] = []
+        for gs in cue.states:
+            cmds += _draft_state_commands(gs, show.bpm or _DEFAULT_BPM)
+        cmds.append(f"Store Sequence {seq} Cue {number} /NoConfirmation")
+        if index == 0:
+            cmds.append(f'Label Sequence {seq} "{f"{SEQUENCE_PREFIX} {label}".strip()}"')
+        cmds += [
+            f'Set Cue {number} Sequence {seq} Property "TrigType" "Go"',
+            f'Set Cue {number} Sequence {seq} Property "CueFade" {cue.fade_s:g}',
+            "ClearAll",
+        ]
+        timed += [(t, c) for c in cmds]
+
+    cue_times = [(c.cue_number, c.start_s) for c in show.cues]
+    tc_cmds = timecode_commands(timecode_id, seq, cue_times)
+    n_setup = len(tc_cmds) - len(cue_times)
+    timed += [(None, c) for c in tc_cmds[:n_setup]]
+    timed += [(t, c) for (_, t), c in zip(cue_times, tc_cmds[n_setup:])]
+    end = show.cues[-1].start_s + show.cues[-1].duration_s
+    timed.append((None, f'Set Timecode {timecode_id} Property "Duration" "{end:.1f}"'))
+    timed.append((None, f"Off Sequence {seq}"))
+    return timed
+
+
+def _draft_state_commands(gs: GroupState, bpm: float) -> list[str]:
+    select = _select_group(gs.fixtures)
+    kind = gs.effect.type
+    if kind == EffectType.NONE:
+        cmds = [select, _dimmer(gs.intensity)]
+        return cmds if gs.intensity == 0 else cmds + _rgb(gs.color)
+
+    if kind == EffectType.COLOR_CHANGE:
+        steps = [_rgb(c) for c in gs.effect.colors]
+        attributes = ["ColorRGB_R", "ColorRGB_G", "ColorRGB_B"]
+        lead = [select, "Step 1", _dimmer(gs.intensity)]
+    else:
+        steps = [[_dimmer(gs.intensity)], [_dimmer(0)]]
+        attributes = ["Dimmer"]
+        lead = [select, "Step 1", *_rgb(gs.color)]
+
+    # Hard edges for everything that switches; pulse and chase ramp up and down.
+    transition = 100 if kind in (EffectType.PULSE, EffectType.CHASE) else 0
+    cmds = lead
+    for number, values in enumerate(steps, 1):
+        if number > 1:
+            cmds.append(f"Step {number}")
+        cmds += values
+        cmds += [f'Attribute "{a}" At Transition {transition}' for a in attributes]
+    # One beat of a phaser is one step (manual, "Phasers"), so a cycle takes len(steps) beats.
+    speed = bpm * (gs.effect.cycles_per_beat or 1.0) * len(steps)
+    cmds += [f'Attribute "{a}" At Speed BPM {speed:g}' for a in attributes]
+    by_phase: dict[float, list[int]] = {}
+    for fid, phase in zip(gs.fixtures, gs.phase_deg or [0.0] * len(gs.fixtures)):
+        by_phase.setdefault(phase, []).append(fid)
+    for phase, fids in by_phase.items():
+        if len(by_phase) > 1:
+            cmds.append(_select_group(fids))
+        cmds += [f'Attribute "{a}" At Phase {phase:g}' for a in attributes]
+    return cmds + ["Step 1"]
+
+
+def _dimmer(percent: float) -> str:
+    return f'Attribute "Dimmer" At Absolute {percent:g}'
+
+
+def _rgb(color: str) -> list[str]:
+    return [f'Attribute "ColorRGB_{channel}" At Absolute Decimal8 {value}'
+            for channel, value in zip("RGB", _resolve_color(color))]
