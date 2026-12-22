@@ -34,7 +34,7 @@ def stored(name="Test5_MLI", **change):
 
 def stored_cues(commands):
     """What onPC would hold after these commands (rules as seen in onPC 2.3.2)."""
-    sim = Sim([c for c in commands if not c.startswith(("Off Timecode", "Delete "))])
+    sim = Sim([c for c in commands if not c.startswith(("Off Timecode", "Delete ", "Blind "))])
     return {n: cue_check.StoredCue(f"{sim.fade[n]:.2f}", {
         (f, a): cue_check.Value([(s["v"] / 2.55, 100 * s["tr"] if "tr" in s else None)
                                  for _, s in sorted(v["steps"].items())],
@@ -102,11 +102,70 @@ def test_send_needs_a_show_name_and_never_accepts_test5(run):
 def test_send_replaces_only_its_own_objects_and_checks(run):
     result, sent = run("draft-to-show", CARD, "--send", "--show", "Test5_MLI", states=[stored(), stored()])
     assert result.exit_code == 0 and "Checked in onPC" in result.output
-    assert sent[1] == "Delete Timecode 101 /NoConfirmation" and sent[3] == "Delete Sequence 101 /NoConfirmation"
-    assert sent[4:] == [c for _, c in translate_draft_show(SHOW.intent, 101, 101, "testcard")]
+    assert sent[0] == "Blind On" and sent[-2:] == ["ClearAll", "Blind Off"]
+    assert sent[2] == "Delete Timecode 101 /NoConfirmation" and sent[4] == "Delete Sequence 101 /NoConfirmation"
+    assert sent[5:-2] == [c for _, c in translate_draft_show(SHOW.intent, 101, 101, "testcard")]
     empty = TimecodeState("Test5_MLI")
     result, sent = run("draft-to-show", CARD, "--send", "--show", "Test5_MLI", states=[empty, stored()])
     assert result.exit_code == 0 and not [c for c in sent if c.startswith("Delete")]
+
+
+def test_blind_is_switched_off_even_if_sending_breaks():
+    client = Client()
+    with pytest.raises(KeyboardInterrupt):
+        with timecode.programmer_hidden(client):
+            raise KeyboardInterrupt
+    assert client.sent == ["Blind On", "ClearAll", "Blind Off"]
+
+
+# ------------------------------------------------------------------ MA3 plays the sound
+
+@pytest.fixture
+def players(monkeypatch):
+    played = []
+    monkeypatch.setattr(timecode, "play_in_ma3", lambda c, tc, sq, seconds: played.append(("ma3", seconds)))
+    monkeypatch.setattr(timecode, "play_with_audio", lambda c, tc, sq, wav, device=None: played.append(("pc", wav)))
+    return played
+
+
+def test_play_show_uses_the_sound_in_ma3_unless_told_otherwise(run, players, monkeypatch, tmp_path):
+    wav = tmp_path / "click.wav"
+    sound.click_wav(wav)
+
+    def play(*args, answer=SoundState(track_file="mli_click.ogg", track_seconds=25.0)):
+        players.clear()
+        monkeypatch.setattr(timecode, "read_sound", lambda *a, **k: answer)
+        return run("play-show", *args, states=[stored()])[0]
+
+    for args in (["--tc", "101"], [wav, "--tc", "101"], [wav, "--tc", "101", "--ma3-sound"]):
+        assert play(*args).exit_code == 0 and players == [("ma3", 25.5)]
+    assert play(wav, "--tc", "101", "--pc-audio").exit_code == 0 and players == [("pc", wav)]
+    result = play(wav, "--tc", "101", answer=SoundState())                  # would be silent
+    assert result.exit_code == 1 and players == [] and "--pc-audio" in result.output
+    assert "right song" in play(wav, "--tc", "101", answer=SoundState(track_file="x", track_seconds=99)).output
+    assert play(wav, "--tc", "101", answer=None).exit_code == 0 and players == [("ma3", 25.5)]
+    for args in (["--tc", "101", "--pc-audio"], [], [wav, "--tc", "101", "--pc-audio", "--ma3-sound"]):
+        assert play(*args).exit_code == 1 and players == []
+    assert play("--tc", "101", answer=None).exit_code == 1
+
+
+def test_the_wav_becomes_the_sound_track_by_default(run, monkeypatch, tmp_path):
+    wav = tmp_path / "click.wav"
+    sound.click_wav(wav)
+    added = []
+    monkeypatch.setattr(draft_cli, "_add_sound", lambda c, w, tc: added.append((w, tc)))
+    monkeypatch.setattr(timecode, "read_sound", lambda *a, **k: SoundState())
+    send = ["draft-to-show", CARD, "--send", "--show", "Test5_MLI"]
+    for extra, expected in ((["--wav", wav], [(wav, 101)]), (["--wav", wav, "--sound"], [(wav, 101)]),
+                            (["--wav", wav, "--no-sound"], []), ([], [])):
+        added.clear()
+        result, _ = run(*send, *extra, states=[stored(), stored()])
+        assert result.exit_code == 0 and added == expected
+        assert ("--pc-audio" in result.output) == (not expected)
+    monkeypatch.setattr(timecode, "read_sound", lambda *a, **k: SoundState("intro.ogg", 9.0))
+    result, sent = run(*send, "--wav", wav, states=[stored(), stored()])
+    assert result.exit_code == 1 and sent == []                             # stops before writing
+    assert run("intent-to-show", INTENT, FIXTURES, "--wav", wav)[0].exit_code == 1
 
 
 def test_send_fails_if_onpc_stored_less(run):
@@ -147,7 +206,7 @@ def test_check_rig_compares_patch_and_position(run, monkeypatch):
 
 # ------------------------------------------------------------------ intent-to-show stays the same
 
-def test_intent_to_show_colours_only_change_with_the_flag(run):
+def test_intent_to_show_sends_colours_in_the_0_to_255_form(run):
     from mli_bridge.grid_groups import build_grid_from_fixtures
     from mli_bridge.intent_schema import ShowIntent
     from mli_bridge.intent_to_ma3 import translate_show
@@ -155,12 +214,14 @@ def test_intent_to_show_colours_only_change_with_the_flag(run):
 
     show = ShowIntent(**json.loads(INTENT.read_text(encoding="utf-8")))
     grid = build_grid_from_fixtures(parse_list_fixture_output(FIXTURES.read_text(encoding="utf-8")))
-    old, new = translate_show(show, grid, timecode_id=1), translate_show(show, grid, timecode_id=1, decimal_colors=True)
+    old, new = translate_show(show, grid, timecode_id=1, decimal_colors=False), translate_show(show, grid, timecode_id=1)
     changed = [(a, b) for a, b in zip(old, new) if a != b]
     assert len(old) == len(new) and changed
     assert all("ColorRGB_" in a and b == a.replace(" At ", " At Absolute Decimal8 ") for a, b in changed)
     assert not any("Decimal8" in c for c in old) and sum("ColorRGB_" in c for c in old) == len(changed)
-    assert run("intent-to-show", INTENT, FIXTURES, "--decimal-colors")[0].exit_code == 0
+    assert "Decimal8" in run("intent-to-show", INTENT, FIXTURES)[0].output
+    assert run("intent-to-show", INTENT, FIXTURES, "--decimal-colors")[0].exit_code == 0     # still accepted
+    assert "Decimal8" not in run("intent-to-show", INTENT, FIXTURES, "--no-decimal-colors")[0].output
 
     show.cues[0].cue_number = 1.5
     with pytest.raises(ValueError, match="draft-to-show"):

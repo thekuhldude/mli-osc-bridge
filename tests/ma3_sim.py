@@ -72,7 +72,7 @@ class Sim:
         steps = [a["steps"][n] for n in sorted(a["steps"])]
         if len(steps) == 1:
             return steps[0]["v"]
-        beat = t * a.get("speed", 60) / 60 + a.get("phase", 0) / 360 * len(steps)
+        beat = t * a.get("speed", 60) / 60 - a.get("phase", 0) / 360 * len(steps)   # larger phase = later
         n, part = int(beat % len(steps)), beat % 1
         now, before, tr = steps[n]["v"], steps[n - 1]["v"], steps[n].get("tr", 1.0)
         return now if part >= tr else before + (now - before) * part / tr

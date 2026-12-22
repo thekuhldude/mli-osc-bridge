@@ -1,5 +1,25 @@
 # Acceptance test: draft to grandMA3 show
 
+## Result: passed on 2026-12-22 (onPC 2.3.2, show `Test5_MLI`, judged by eye by the user)
+
+| Step | Result |
+|---|---|
+| Test card | All 12 colours, rows, levels, ab_switch, color_change, pulse and flash right |
+| Song 14 | All four checked cues right |
+| Song 4 (watched) | Right; flash as wanted, defaults stay |
+| Sound from MA3 | Light 18 ms after the sound (median of 10, range -15 to 51 ms) |
+| Sound from the PC | Light 154 ms after the sound (median of 10, range 121 to 154 ms) |
+
+**Found afterwards:** the 3D camera stood behind the stage, so left and right were swapped. The columns were
+right (sent left, center, right; seen the other way round). The chase was not: it looked left to right, so for
+the audience it ran right to left. Fixed on 2026-12-22 and checked in the 3D view. Any chase written before
+that has to be written again.
+
+The commands below are the test as it was run; `--ma3-sound` is now the default and the PC audio needs
+`--pc-audio`.
+
+---
+
 About 15 minutes, onPC 2.3.2 on this PC. Run everything in PowerShell from the repo folder.
 If a command ends in red, stop there and send me its text.
 

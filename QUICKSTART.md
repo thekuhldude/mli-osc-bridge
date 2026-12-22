@@ -95,6 +95,52 @@ PLAYBACK_LOOP_INTERVAL_MS=0.5
 PRE_ROLL_SECONDS=0.2
 ```
 
+## Show from an MLI draft
+
+MA3 plays light and song itself; the PC only writes the show. Tested in onPC 2.3.2.0.
+
+### Once: set up onPC
+
+1. Load a show with the 12 RGB fixtures patched and save it under a new name, for example `Test5_MLI`.
+   The bridge refuses to write into `Test5`.
+2. Open **Menu > In & Out > OSC**. Add a line with port `8000`, mode UDP, no prefix and **Receive Command** = Yes,
+   and switch on **Enable Input**.
+3. Set `MA3_HOST` and `MA3_PORT` in `.env` to that interface and port. onPC must run on the same PC.
+4. Turn up **Sound Out**.
+5. In the 3D window pick the camera **Front**. From behind the stage, left and right are swapped.
+6. Compare the patch with `fixtures.txt` and `rig.json`:
+
+```powershell
+uv run mli-bridge check-rig --show Test5_MLI
+```
+
+### For each song
+
+```powershell
+$draft = "D:\Claude Code\MLI-cueplacement\outputs\draft.json"
+$song = "D:\path\song.wav"
+```
+```powershell
+uv run mli-bridge draft-to-show $draft --wav $song --send --show Test5_MLI
+```
+```powershell
+uv run mli-bridge play-show --tc 101 --seq 101
+```
+
+Add `--bpm` if you know the tempo; otherwise it is estimated from the song. The stage stays dark while the
+show is written. A new song replaces the last one unless you give other numbers with `--seq` and `--tc`.
+Save the show in onPC to keep it.
+
+| Problem | Fix |
+|---|---|
+| `onPC did not answer` | Is onPC running, with Enable Input and Receive Command on? Is `MA3_HOST` right? |
+| `The open show is ...` | Load the right show, or give its name with `--show` |
+| `has no sound track` | Write the show again with `--wav`, or play it with `--pc-audio` |
+| Left and right swapped | 3D camera is behind the stage: pick **Front** |
+| Flash too long or too dark | Change `fade_s` or `floor_pct` in `rig.json`, write the show again |
+
+How to make a draft and what `rig.json` contains: [README](README.md#show-from-a-draft).
+
 ## Troubleshooting
 
 | Problem | Fix |

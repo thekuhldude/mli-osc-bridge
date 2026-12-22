@@ -381,12 +381,12 @@ def translate_show(
     sequence_id: int = DEFAULT_SEQUENCE_ID,
     pre_roll_s: float = PRE_ROLL_S,
     timecode_id: int | None = None,
-    decimal_colors: bool = False,
+    decimal_colors: bool = True,
 ) -> list[str]:
     """Translate a complete ShowIntent into an ordered MA3 command list.
 
     *decimal_colors* sends colours as ``At Absolute Decimal8 <0-255>``, the form the manual
-    gives for this range.  Off by default until the light check has confirmed it in onPC.
+    gives for this range (colours confirmed in onPC 2.3.2 on 2026-12-22).  ``False`` = old form.
 
     With *timecode_id* the cues wait for "Go" and a timecode show fires each one at its
     ``start_s``; pre-roll and TrigTime are not used.  Without it the cues advance by

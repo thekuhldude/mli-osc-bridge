@@ -190,10 +190,9 @@ class _Adapter:
             if len(columns) == 1:
                 self.warn("chase on a single column: these fixtures pulse together", cue)
             for fid in fids:
-                # A larger phase is further ahead, so the right side gets the smaller one.
-                # Unverified in onPC until the light check has measured the direction.
+                # A larger phase runs later (seen in onPC 2.3.2), so left, seen from the front, is first.
                 step = columns.index(self.place[fid][0])
-                step = step if self.rig.chase_reverse else -step
+                step = -step if self.rig.chase_reverse else step
                 phase[fid] = (step * 360.0 / len(columns)) % 360.0
         if effect == "ab_switch":
             sides = {self.place[f][1] for f in fids}

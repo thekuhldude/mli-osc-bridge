@@ -149,6 +149,15 @@ def test_the_light_check_notices_wrong_light():
     assert "start" in run(late)
 
 
+def test_a_chase_starts_on_the_left():
+    """Left fixture first: in onPC a larger phase runs later."""
+    show = adapt_draft(draft([state(all_=True, effect="chase")]), RIG, 120)
+    looks = show.cues[0].looks
+    assert [looks[f].phase_deg for f in (5, 6, 7, 8)] == [0, 90, 180, 270]
+    back = adapt_draft(draft([state(all_=True, effect="chase")]), RIG.model_copy(update={"chase_reverse": True}), 120)
+    assert [back.cues[0].looks[f].phase_deg for f in (5, 6, 7, 8)] == [0, 270, 180, 90]
+
+
 def test_a_chase_shorter_than_one_run_is_left_to_the_eye():
     _, _, findings = simulate(draft([state(all_=True, effect="chase")], [state(["mid"])], length=1.0))
     assert not failed(findings) and any(f.result == "eye" for f in findings)

@@ -3,17 +3,16 @@
 Follow these steps to enable the OSC interface in grandMA3onPC so
 MLI-OSC-Bridge can control it.
 
-## 1. Enable the OSC input plugin
+## 1. Enable OSC input
 
 1. Open grandMA3onPC.
-2. Go to **Menu → Settings → Network**.
-3. Click **+ Add** and choose **OSC** as the protocol.
-4. Set:
-   - **Mode**: Input
-   - **IP address**: `127.0.0.1` (loopback; if running on the same machine)
+2. Go to **Menu > In & Out > OSC**.
+3. Choose the network **Interface** at the top and switch on **Enable Input**.
+4. Add a line and set:
+   - **Mode**: UDP
    - **Port**: `8000`
-5. Tick **Enabled**.
-6. Click **Apply**.
+   - **Prefix**: empty
+   - **Receive Command**: Yes
 
 > If MA3 and the bridge run on different machines, replace `127.0.0.1`
 > with the MA3 machine's LAN IP and set `MA3_HOST` accordingly in `.env`.

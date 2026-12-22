@@ -268,7 +268,7 @@ def _check_chase(plan: CuePlan, s: Samples, inside: np.ndarray) -> list[Finding]
         return []          # with two positions there is no direction
     times = s.t[inside]
     hz = next(iter(chasing.values())).hz
-    wanted = "runs left to right"
+    wanted = "runs in the direction set in rig.json"
     if len(times) < 4 or (times[-1] - times[0]) * hz < 1.5:
         return [Finding(plan.number, None, "chase", wanted, "cue too short", "eye")]
     wave = np.exp(-2j * np.pi * hz * times)
@@ -276,7 +276,7 @@ def _check_chase(plan: CuePlan, s: Samples, inside: np.ndarray) -> list[Finding]
     for fid, look in chasing.items():
         x = s.dmx[fid][inside].sum(axis=1)
         measured = np.angle(((x - x.mean()) * wave).sum())
-        signs.append((np.radians(look.phase_deg), measured))
+        signs.append((-np.radians(look.phase_deg), measured))      # larger phase = later
     p, m = np.array(signs).T
     same, mirrored = abs(np.exp(1j * (m - p)).mean()), abs(np.exp(1j * (m + p)).mean())
     if np.isnan(same) or abs(same - mirrored) < 0.3:
@@ -284,7 +284,7 @@ def _check_chase(plan: CuePlan, s: Samples, inside: np.ndarray) -> list[Finding]
     if same > mirrored:
         return [Finding(plan.number, None, "chase", wanted, "as wanted", "ok")]
     return [Finding(plan.number, None, "chase", wanted,
-                    "runs the other way; flip chase_reverse in rig.json", "FAIL")]
+                    "runs the other way", "FAIL")]
 
 
 def _dominant_hz(t: np.ndarray, x: np.ndarray, near: float) -> float:

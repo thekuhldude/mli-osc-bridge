@@ -16,6 +16,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -144,6 +145,8 @@ class SoundState:
     sound: str | None = None      # file name; None = number is free
     seconds: float = 0.0          # length onPC loaded; 0 = nothing in it
     on_track: bool = False        # a track of the timecode show has it as target
+    track_file: str = ""          # any sound on a track, whatever its number
+    track_seconds: float = 0.0    # 0 = the timecode show plays silently
 
 
 _SOUND_LUA = """
@@ -157,6 +160,9 @@ local ok, err = pcall(function()
       if c and c:GetClass() == "Track" then
         local target = c:Get("Target")
         if s and target and target:ToAddr() == s:ToAddr() then f:write("track\\n") end
+        if target and target:GetClass() == "Sound" then
+          f:write("plays\\t", tostring((target:Get("FileName"))), "\\t", tostring((target:Get("Duration"))), "\\n")
+        end
       elseif c then walk(c) end
     end
   end
@@ -187,6 +193,10 @@ def read_sound(
                     if kind == "sound":
                         state.sound, _, length = rest.partition("\t")
                         state.seconds = float(length)
+                    elif kind == "plays":
+                        file, _, length = rest.partition("\t")
+                        if float(length) > state.track_seconds:
+                            state.track_file, state.track_seconds = file, float(length)
                     elif kind == "track":
                         state.on_track = True
                     elif kind == "error":
@@ -231,6 +241,20 @@ def check_events(state: TimecodeState, cue_times: list[tuple[int | float, float]
 # ---------------------------------------------------------------------------
 # Playback
 # ---------------------------------------------------------------------------
+
+@contextmanager
+def programmer_hidden(client: MA3OscClient):
+    """Keep the looks that are being stored off the stage: onPC's Blind hides the programmer.
+
+    Storing is not affected.  Blind is switched off again even if sending is interrupted.
+    """
+    client.send_command("Blind On")
+    try:
+        yield
+    finally:
+        client.send_command("ClearAll")      # leaving Blind would show what is left in the programmer
+        client.send_command("Blind Off")
+
 
 def _rewind(client: MA3OscClient, timecode_id: int, sequence_id: int) -> None:
     for cmd in (f"Off Timecode {timecode_id}", f"Off Sequence {sequence_id}",

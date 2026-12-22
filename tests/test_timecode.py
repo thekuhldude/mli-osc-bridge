@@ -114,14 +114,15 @@ def test_cli_writes_and_checks(cli):
 
 def test_cli_replaces_only_its_own_timecode(cli):
     result, sent = cli(answers=[STORED, STORED])
-    assert result.exit_code == 0 and sent[0] == "Delete Timecode 1 /NoConfirmation"
+    assert result.exit_code == 0 and sent[:2] == ["Blind On", "Delete Timecode 1 /NoConfirmation"]
+    assert sent[-2:] == ["ClearAll", "Blind Off"]
 
 
 def test_cli_refuses_foreign_timecode(cli):
     result, sent = cli(answers=[TimecodeState("X", "Opening act")])
     assert result.exit_code == 1 and sent == []
     result, sent = cli("--overwrite-timecode", answers=[TimecodeState("X", "Opening act"), STORED])
-    assert result.exit_code == 0 and sent[0].startswith("Delete Timecode 1")
+    assert result.exit_code == 0 and sent[1].startswith("Delete Timecode 1")
 
 
 def test_cli_sends_nothing_without_answer_and_fails_on_missing_events(cli):

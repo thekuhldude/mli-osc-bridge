@@ -243,22 +243,26 @@ def cmd_list_devices() -> None:
 
 @app.command("play-show")
 def cmd_play_show(
-    wav: Path = typer.Argument(..., help="Path to WAV file", exists=True),
+    wav: Optional[Path] = typer.Argument(
+        None, help="The song. Needed with --pc-audio and without --tc", exists=True),
     sequence_id: int = typer.Option(1, "--seq", "-s", help="MA3 sequence number"),
     timecode_id: int = typer.Option(
         0, "--tc", "-t",
         help="Play this timecode show (written by intent-to-show); 0 = Go+ Sequence",
     ),
-    ma3_sound: bool = typer.Option(
-        False, "--ma3-sound",
-        help="With --tc: MA3 plays the sound track of the timecode show, the PC stays silent",
+    pc_audio: bool = typer.Option(
+        False, "--pc-audio",
+        help="With --tc, fallback: the PC plays the WAV instead of MA3's sound track",
     ),
+    ma3_sound: bool = typer.Option(False, "--ma3-sound", hidden=True, help="The default since 2026-12-22"),
 ) -> None:
     """Play a programmed show together with its audio.
 
-    With ``--tc N`` timecode show N and the audio start together at 0 s.
+    With ``--tc N`` MA3 plays timecode show N including its sound track.  ``--pc-audio``
+    plays the WAV on the PC instead; the light was then about 0.15 s late (measured
+    2026-12-21: 154 ms, against 18 ms with MA3's own sound).
 
-    Without it, Go+ Sequence and the audio are fired together.  That assumes
+    Without ``--tc``, Go+ Sequence and the audio are fired together.  That assumes
     Time-Trigger cues (``grid-to-ma3`` or ``intent-to-show --time-triggers``).
 
     \\b
@@ -269,14 +273,21 @@ def cmd_play_show(
 
     \\b
     Example:
-        mli-bridge play-show song.wav --tc 1
+        mli-bridge play-show --tc 101 --seq 101
+        mli-bridge play-show song.wav --tc 101 --seq 101 --pc-audio
         mli-bridge play-show song.wav --seq 2
     """
     from mli_bridge.mapper.show_writer import ShowWriter
 
+    if wav is None and (pc_audio or timecode_id <= 0):
+        console.print("[red]Give the WAV file to play.[/red]")
+        raise typer.Exit(1)
+    if pc_audio and ma3_sound:
+        console.print("[red]Use either --pc-audio or --ma3-sound.[/red]")
+        raise typer.Exit(1)
     client, settings = _make_client()
     if timecode_id > 0:
-        _play_timecode_show(client, settings, timecode_id, sequence_id, wav, ma3_sound)
+        _play_timecode_show(client, settings, timecode_id, sequence_id, wav, pc_audio)
         return
     writer = ShowWriter(client, settings)
 
@@ -294,8 +305,36 @@ def cmd_play_show(
         console.print("\n[yellow]Interrupted.[/yellow]")
 
 
-def _play_timecode_show(client, settings, timecode_id: int, sequence_id: int, wav: Path,
-                        ma3_sound: bool = False) -> None:
+def _ma3_play_time(client, timecode_id: int, wav: Path | None) -> float:
+    """Seconds to play with MA3's own sound track; stops if the show would be silent."""
+    from mli_bridge.timecode import read_sound
+
+    length = 0.0
+    if wav is not None:
+        import soundfile as sf
+        length = sf.info(str(wav)).duration
+    sound = read_sound(client, timecode_id, timecode_id)
+    if sound is None:
+        if wav is None:
+            console.print("[red]onPC did not answer, so the length is unknown.[/red]  Give the WAV file as well.")
+            raise typer.Exit(1)
+        console.print("[yellow]onPC did not answer, so the sound track is not checked.[/yellow]")
+        return length + 0.5
+    if not sound.track_seconds:
+        console.print(
+            f"[red]Timecode {timecode_id} has no sound track, it would play silently.[/red]  Write the show "
+            "again with --wav song.wav, or play the song on the PC: play-show song.wav --tc "
+            f"{timecode_id} --pc-audio"
+        )
+        raise typer.Exit(1)
+    console.print(f"[dim]Sound track in MA3: {sound.track_file} ({sound.track_seconds:.1f} s)[/dim]")
+    if wav is not None and abs(length - sound.track_seconds) > 0.5:
+        console.print(f"[yellow]{wav.name} is {length:.1f} s long. Is this the right song?[/yellow]")
+    return max(length, sound.track_seconds) + 0.5
+
+
+def _play_timecode_show(client, settings, timecode_id: int, sequence_id: int, wav: Path | None,
+                        pc_audio: bool = False) -> None:
     from mli_bridge.timecode import play_in_ma3, play_with_audio, read_state
 
     state = read_state(client, timecode_id, sequence_id)
@@ -308,13 +347,13 @@ def _play_timecode_show(client, settings, timecode_id: int, sequence_id: int, wa
         )
         raise typer.Exit(1)
     console.print(
-        f"[bold]Show playback[/bold]  audio=[cyan]{wav.name}[/cyan]  "
+        f"[bold]Show playback[/bold]  audio=[cyan]{wav.name if pc_audio else 'MA3'}[/cyan]  "
         f"Timecode=[green]{timecode_id}[/green]"
     )
+    seconds = 0.0 if pc_audio else _ma3_play_time(client, timecode_id, wav)
     try:
-        if ma3_sound:
-            import soundfile as sf
-            play_in_ma3(client, timecode_id, sequence_id, sf.info(str(wav)).duration + 0.5)
+        if not pc_audio:
+            play_in_ma3(client, timecode_id, sequence_id, seconds)
         else:
             play_with_audio(client, timecode_id, sequence_id, wav, device=settings.audio_device)
         console.print("[green]✓ Playback complete.[/green]")
@@ -691,9 +730,11 @@ def cmd_intent_to_show(
     pre_roll: float = typer.Option(
         2.0, "--pre-roll", help="Pre-roll seconds for cue 1 (only with --time-triggers)"),
     decimal_colors: bool = typer.Option(
-        False, "--decimal-colors",
-        help="Send colours as 'At Absolute Decimal8 <0-255>' (default once confirmed in onPC)",
+        True, "--decimal-colors/--no-decimal-colors",
+        help="Send colours as 'At Absolute Decimal8 <0-255>'; --no-... is the old form",
     ),
+    wav: Optional[Path] = typer.Option(
+        None, "--wav", help="The song: MA3 gets it as sound track of the timecode show", exists=True),
 ) -> None:
     """Translate a show-intent JSON into grandMA3 commands (dry-run or send).
 
@@ -712,8 +753,8 @@ def cmd_intent_to_show(
 
     \\b
     Example (send to MA3):
-        mli-bridge intent-to-show example_intent.json fixtures.txt --send
-        mli-bridge play-show song.wav --tc 1
+        mli-bridge intent-to-show example_intent.json fixtures.txt --send --wav song.wav
+        mli-bridge play-show --tc 1
     """
     import json as _json
     import time as _time
@@ -722,6 +763,12 @@ def cmd_intent_to_show(
     from mli_bridge.intent_schema import ShowIntent
     from mli_bridge.intent_to_ma3 import translate_show
     from mli_bridge.patch_reader.list_fixture_parser import parse_list_fixture_output
+    from mli_bridge.timecode import programmer_hidden
+
+    if wav is not None and (not send or time_triggers or no_check):
+        console.print("[red]--wav needs --send and a checked timecode show "
+                      "(no --time-triggers, no --no-check).[/red]")
+        raise typer.Exit(1)
 
     # ── load intent ────────────────────────────────────────────────────────
     try:
@@ -783,13 +830,16 @@ def cmd_intent_to_show(
     client, settings = _make_client()
     if not time_triggers and not no_check:
         commands = _prepare_timecode(client, timecode_id, sequence_id, overwrite_timecode) + commands
+    if wav is not None:
+        _draft._check_sound_slot(client, timecode_id)
     console.print(
         f"[bold]Sending {len(commands)} commands → "
         f"{settings.ma3_host}:{settings.ma3_port}[/bold]"
     )
-    for cmd in commands:
-        client.send_command(cmd)
-        _time.sleep(0.025)   # 25 ms gap (same as show_writer.py)
+    with programmer_hidden(client):
+        for cmd in commands:
+            client.send_command(cmd)
+            _time.sleep(0.025)   # 25 ms gap (same as show_writer.py)
     if time_triggers:
         console.print(f"[green]✓ Done — {len(show.cues)} cue(s) written to Seq {sequence_id}.[/green]")
         return
@@ -798,8 +848,10 @@ def cmd_intent_to_show(
     else:
         _verify_timecode(client, timecode_id, sequence_id,
                          [(c.cue_number, c.start_s) for c in show.cues])
-    console.print(f"[dim]Play it: mli-bridge play-show song.wav --tc {timecode_id}"
-                  f" --seq {sequence_id}[/dim]")
+    if wav is not None:
+        _draft._add_sound(client, wav, timecode_id)
+    how = "" if wav is not None else " song.wav --pc-audio"
+    console.print(f"[dim]Play it: mli-bridge play-show{how} --tc {timecode_id} --seq {sequence_id}[/dim]")
 
 
 def _prepare_timecode(client, timecode_id: int, sequence_id: int, overwrite: bool) -> list[str]:

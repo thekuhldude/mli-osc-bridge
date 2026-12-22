@@ -119,7 +119,7 @@ def _require_show(client, wanted: str, timecode_id: int, sequence_id: int):
 def _write_show(client, state, commands: list[str], intent, timecode_id: int, sequence_id: int) -> None:
     """Replace our own objects, send, and read back what onPC stored."""
     from mli_bridge.intent_to_ma3 import SEQUENCE_PREFIX
-    from mli_bridge.timecode import check_events
+    from mli_bridge.timecode import check_events, programmer_hidden
 
     if state.exists and not state.ours:
         raise _fail(f"Timecode {timecode_id} '{state.name}' was not made by this bridge. "
@@ -132,9 +132,10 @@ def _write_show(client, state, commands: list[str], intent, timecode_id: int, se
         first += [f"Off Sequence {sequence_id}", f"Delete Sequence {sequence_id} /NoConfirmation"]
     everything = first + commands
     console.print(f"Sending {len(everything)} commands, about {len(everything) * SEND_GAP_S * 1.2:.0f} s ...")
-    for cmd in everything:
-        client.send_command(cmd)
-        time.sleep(SEND_GAP_S)
+    with programmer_hidden(client):
+        for cmd in everything:
+            client.send_command(cmd)
+            time.sleep(SEND_GAP_S)
 
     stored = _read_state(client, timecode_id, sequence_id, timeout_s=30.0)
     if stored is None:
@@ -168,9 +169,8 @@ def _check_values(client, adapted, sequence_id: int) -> None:
     console.print(f"[green]OK: all {count} values stored in onPC match the draft.[/green]")
 
 
-def _add_sound(client, wav: Path, timecode_id: int) -> None:
-    """Convert, import and assign the sound; the sound gets the number of the timecode show."""
-    from mli_bridge.sound import safe_name, sound_commands, sounds_folder, to_ogg
+def _check_sound_slot(client, timecode_id: int):
+    """The sound gets the number of the timecode show; stop if that sound belongs to the user."""
     from mli_bridge.timecode import SOUND_PREFIX, read_sound
 
     before = read_sound(client, timecode_id, timecode_id)
@@ -178,7 +178,17 @@ def _add_sound(client, wav: Path, timecode_id: int) -> None:
         raise _fail("onPC did not answer the check for the sound pool.")
     empty = not before.sound and before.seconds == 0
     if not empty and not (before.sound or "").startswith(SOUND_PREFIX):
-        raise _fail(f"Sound {timecode_id} '{before.sound}' was not made by this bridge. Use another --tc.")
+        raise _fail(f"Sound {timecode_id} '{before.sound}' was not made by this bridge. Use another --tc, "
+                    "or --no-sound.")
+    return before
+
+
+def _add_sound(client, wav: Path, timecode_id: int) -> None:
+    """Convert, load and assign the sound; the sound gets the number of the timecode show."""
+    from mli_bridge.sound import safe_name, sound_commands, sounds_folder, to_ogg
+    from mli_bridge.timecode import SOUND_PREFIX, read_sound
+
+    before = _check_sound_slot(client, timecode_id)
     name = f"{SOUND_PREFIX}{safe_name(wav.stem)}.ogg"
     seconds = to_ogg(wav, sounds_folder() / name)
     commands = sound_commands(name, timecode_id, timecode_id)
@@ -199,11 +209,11 @@ def _add_sound(client, wav: Path, timecode_id: int) -> None:
         f"target of a second track in Timecode {timecode_id}.")
 
 
-def _playback(client, wav: Path | None, ma3_sound: bool, seconds: float, timecode_id: int, sequence_id: int,
+def _playback(client, wav: Path | None, pc_audio: bool, seconds: float, timecode_id: int, sequence_id: int,
               device: str | None):
     from mli_bridge.timecode import play_in_ma3, play_with_audio
 
-    if wav is not None and not ma3_sound:
+    if pc_audio:
         return lambda: play_with_audio(client, timecode_id, sequence_id, wav, device=device)
     return lambda: play_in_ma3(client, timecode_id, sequence_id, seconds)
 
@@ -259,7 +269,8 @@ def cmd_draft_to_show(
     dry_run: bool = typer.Option(False, "--dry-run", help="Only write the files (also the default)"),
     send: bool = typer.Option(False, "--send", help="Write the show into onPC"),
     show: str = SHOW,
-    sound: bool = typer.Option(False, "--sound", help="Also put --wav into the timecode show as sound track"),
+    sound: Optional[bool] = typer.Option(
+        None, "--sound/--no-sound", help="Put --wav into the timecode show as sound track (default with --wav)"),
     out: Optional[Path] = typer.Option(None, "--out", help="Folder for commands.jsonl and cues.md"),
 ) -> None:
     """Translate a draft into a sequence plus timecode show.
@@ -273,6 +284,7 @@ def cmd_draft_to_show(
         raise _fail("Use either --send or --dry-run.")
     if sound and not (send and wav):
         raise _fail("--sound needs --send and --wav.")
+    sound = bool(send and wav) if sound is None else sound
     adapted, _ = _load(draft, rig, fixtures, bpm, wav)
     timed = translate_draft_show(adapted.intent, sequence_id, timecode_id, draft.stem)
 
@@ -291,17 +303,25 @@ def cmd_draft_to_show(
 
     client, _ = _client()
     state = _require_show(client, show, timecode_id, sequence_id)
+    if sound:
+        _check_sound_slot(client, timecode_id)      # before anything is written
     _write_show(client, state, [c for _, c in timed], adapted.intent, timecode_id, sequence_id)
     _check_values(client, adapted, sequence_id)
+    play = f"mli-bridge play-show --tc {timecode_id} --seq {sequence_id}"
     if sound:
         _add_sound(client, wav, timecode_id)
+        console.print(f"Play it: {play}")
+    else:
+        console.print(f"[yellow]No sound track.[/yellow] Add one with --wav, or play it from the PC: "
+                      f"{play} --pc-audio song.wav")
 
 
 def cmd_check_show(
     draft: Path = DRAFT, rig: Path = RIG, fixtures: Path = FIXTURES,
     bpm: Optional[float] = BPM,
-    wav: Optional[Path] = typer.Option(None, "--wav", help="Play this song on the PC while measuring", exists=True),
-    ma3_sound: bool = typer.Option(False, "--ma3-sound", help="The show has its own sound track"),
+    wav: Optional[Path] = typer.Option(None, "--wav", help="The song: for the tempo and for --pc-audio", exists=True),
+    pc_audio: bool = typer.Option(False, "--pc-audio", help="Fallback: play --wav on the PC instead of in MA3"),
+    ma3_sound: bool = typer.Option(False, "--ma3-sound", hidden=True, help="The default since 2026-12-22"),
     sequence_id: int = SEQ, timecode_id: int = TC, show: str = SHOW,
 ) -> None:
     """Play a show written by draft-to-show, measure the DMX output, compare it with the draft.
@@ -310,6 +330,8 @@ def cmd_check_show(
     """
     from mli_bridge.light_check import NO_DMX, compare, read_rig, record, report
 
+    if pc_audio and (wav is None or ma3_sound):
+        raise _fail("--pc-audio needs --wav and cannot be combined with --ma3-sound.")
     adapted, rig_data = _load(draft, rig, fixtures, bpm, wav)
     client, settings = _client()
     state = _require_show(client, show, timecode_id, sequence_id)
@@ -323,7 +345,7 @@ def cmd_check_show(
     console.print(f"Playing and measuring, {seconds:.0f} s ...")
     try:
         samples = record(client, timecode_id, sequence_id, patch, _playback(
-            client, wav, ma3_sound, seconds, timecode_id, sequence_id, settings.audio_device))
+            client, wav, pc_audio, seconds, timecode_id, sequence_id, settings.audio_device))
     except (RuntimeError, ValueError) as exc:
         raise _fail(str(exc)) from exc
     findings = compare(adapted, samples)
